@@ -592,26 +592,84 @@ class ToolCorrectnessMetric(BaseMetric):
 
     # Non exact matching score
     def _calculate_non_exact_match_score(self) -> float:
-        total_score = 0.0
-        used = set()
-        for expected_tool in self.expected_tools:
-            scores = [
-                (self._match_score(expected_tool, called_tool), index)
-                for index, called_tool in enumerate(self.tools_called)
-                if index not in used
+        if not self.expected_tools and not self.tools_called:
+            return 1.0
+        if not self.expected_tools or not self.tools_called:
+            return 0.0
+
+        weights = [
+            [
+                self._match_score(expected_tool, called_tool)
+                for called_tool in self.tools_called
             ]
-            best_score, best_index = max(scores, default=(0.0, None))
-            if best_score > 0:
-                total_score += best_score
-                used.add(best_index)
-        return (
-            1.0
-            if not self.expected_tools and not self.tools_called
-            else (
-                0.0
-                if not self.expected_tools
-                else total_score / len(self.expected_tools)
-            )
+            for expected_tool in self.expected_tools
+        ]
+        total_score = self._max_weight_bipartite_matching(weights)
+        return total_score / len(self.expected_tools)
+
+    @staticmethod
+    def _max_weight_bipartite_matching(weights: List[List[float]]) -> float:
+        """Return the maximum-weight one-to-one matching sum for a non-negative score matrix."""
+        rows = len(weights)
+        cols = len(weights[0]) if rows else 0
+        if rows == 0 or cols == 0:
+            return 0.0
+
+        size = max(rows, cols)
+        max_weight = max(max(row) for row in weights)
+        if max_weight <= 0.0:
+            return 0.0
+
+        cost = [[max_weight] * size for _ in range(size)]
+        for i in range(rows):
+            for j in range(cols):
+                cost[i][j] = max_weight - weights[i][j]
+
+        u = [0.0] * (size + 1)
+        v = [0.0] * (size + 1)
+        p = [0] * (size + 1)
+        way = [0] * (size + 1)
+        inf = float("inf")
+
+        for i in range(1, size + 1):
+            p[0] = i
+            j0 = 0
+            minv = [inf] * (size + 1)
+            used = [False] * (size + 1)
+            while True:
+                used[j0] = True
+                i0 = p[j0]
+                delta = inf
+                j1 = 0
+                for j in range(1, size + 1):
+                    if not used[j]:
+                        cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                        if cur < minv[j]:
+                            minv[j] = cur
+                            way[j] = j0
+                        if minv[j] < delta:
+                            delta = minv[j]
+                            j1 = j
+                for j in range(size + 1):
+                    if used[j]:
+                        u[p[j]] += delta
+                        v[j] -= delta
+                    else:
+                        minv[j] -= delta
+                j0 = j1
+                if p[j0] == 0:
+                    break
+            while True:
+                j1 = way[j0]
+                p[j0] = p[j1]
+                j0 = j1
+                if j0 == 0:
+                    break
+
+        return sum(
+            weights[p[j] - 1][j - 1]
+            for j in range(1, size + 1)
+            if 1 <= p[j] <= rows and 1 <= j <= cols
         )
 
     # Consider ordering score
